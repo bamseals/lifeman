@@ -25,20 +25,22 @@ The system will feature a dual-interface architecture: a fast, scriptable Comman
 life-manager/
 ├── Cargo.toml              # Workspace manifest
 ├── crates/
-│   ├── core/               # Domain models, SQLite layer, Gemini client, import/export
+│   ├── core/               # Domain models, validation, error types
+│   ├── storage/            # SQLite persistence layer, migrations, import/export
 │   ├── cli/                # Binary crate for terminal interaction (clap)
 │   └── gui/                # Binary crate for desktop interface (egui or iced)
 ```
 
 ### Recommended Rust Crate Ecosystem
 
-* **Database:** `sqlx` (compile-time checked SQL queries, async support, built-in migrations) or `rusqlite` (synchronous, zero-runtime overhead, great for learning ownership/lifetimes). *Note: `rusqlite` is often ideal for local desktop apps to avoid async complexity early on, or `sqlx` with `tokio` if async HTTP calls to Gemini are handled concurrently.*
+* **Database:** `rusqlite` (with `bundled` SQLite for zero system-dependency friction) to store all domain records locally.
 * **CLI Framework:** `clap` (derive API for type-safe argument parsing).
 * **Async Runtime & HTTP:** `tokio` and `reqwest` (for communicating with the Gemini REST API).
 * **Serialization:** `serde` and `serde_json` (crucial for mapping Gemini JSON responses into strongly-typed Rust structs).
+* **Exact Decimal & Dates:** `rust_decimal` (avoiding floating-point drift in account balances) and `chrono` (`NaiveDate`).
 * **Spreadsheet Parsing:** `csv` (for CSVs) and `calamine` (for reading `.xlsx` files into raw text/rows before sending to Gemini).
 * **GUI Framework:** `eframe` / `egui` (immediate mode, pure Rust, very fast to iterate on dashboards and calendars) or `iced` (Elm-inspired reactive architecture).
-* **Error Handling:** `thiserror` (for structured library errors in `core`) and `anyhow` (for ergonomic application-level error reporting in `cli` and `gui`).
+* **Error Handling:** `thiserror` (for structured library errors in `core` and `storage`) and `anyhow` (for ergonomic application-level error reporting in `cli` and `gui`).
 
 ---
 
@@ -46,11 +48,13 @@ life-manager/
 
 Based on your provided sample files, the system will manage five core domains, all linked by date to the central calendar:
 
-### A. Personal Finance (Phase 1 Target)
+### A. Personal Finance — Net Worth & Account Snapshots (Phase 1 Target)
 
-* **Source Data Inspiration:** `Finance.xlsx` (Monthly tabs, itemized expenses, categories, income vs. outflow, and long-term budget/savings goals).
-* **Core Entities:** `Transaction` (date, amount in cents/integer to avoid floating-point errors, category, merchant/description, account, type), `BudgetCategory`, `Account`.
-* **AI Features:** Categorizing raw bank/spreadsheet rows, summarizing monthly spending anomalies, and mapping arbitrary `.xlsx` columns to the `Transaction` schema.
+* **Source Data Inspiration:** `Finance_2.xlsx` (Tracking cash, investment, and retirement accounts and their periodic balances over months and years).
+* **Core Entities:**
+  * `Account` (`id`, `name`, `kind`: *Cash / Investment / Retirement / Debt*, `institution`, `notes`, `is_active`).
+  * `BalanceSnapshot` (`id`, `account_id`, `date`, `balance` as exact `Decimal`, `notes`).
+* **AI Features:** Parsing multi-sheet/monthly `Finance_2.xlsx` layouts into normalized `Account` and `BalanceSnapshot` records, summarizing net worth trends, highlighting month-over-month or year-over-year allocation shifts (e.g., cash vs. retirement vs. brokerage).
 
 ### B. Books Read
 
@@ -73,7 +77,7 @@ Based on your provided sample files, the system will manage five core domains, a
 ### E. Daily Journal
 
 * **Core Entities:** `JournalEntry` (date, markdown content, mood score, linked tags).
-* **AI Features:** Sentiment analysis, extracting action items, and generating weekly/monthly reflection summaries correlated with workout and spending habits.
+* **AI Features:** Sentiment analysis, extracting action items, and generating weekly/monthly reflection summaries correlated with workout and net worth habits.
 
 ---
 
@@ -81,11 +85,11 @@ Based on your provided sample files, the system will manage five core domains, a
 
 ### The Gemini Ingestion Pipeline
 
-1. **Raw Extraction:** The user passes a `.csv` or `.xlsx` file via CLI (`life import finance ./Finance.xlsx`). `calamine` or `csv` extracts the raw sheets/rows into a lightweight intermediate representation (e.g., CSV string chunks).
-2. **Schema-Enforced Prompting:** `core` sends the raw text chunk to the Gemini API (`gemini-2.5-flash`) with a strict `response_schema` matching the target Rust struct (e.g., `Vec<Transaction>`).
+1. **Raw Extraction:** The user passes a `.csv` or `.xlsx` file via CLI (`life import finance ./Finance_2.xlsx`). `calamine` or `csv` extracts the raw sheets/rows into a lightweight intermediate representation (e.g., CSV string chunks).
+2. **Schema-Enforced Prompting:** `core` / `storage` sends the raw text chunk to the Gemini API (`gemini-2.5-flash`) with a strict `response_schema` matching the target Rust struct (e.g., `Vec<BalanceSnapshot>` paired with account names/types).
 3. **Validation & Staging:** Rust deserializes the JSON response via `serde`. Invalid rows are flagged; valid rows are presented in a CLI preview table for user confirmation before committing to SQLite.
 
 ### Cross-Computer Portability
 
-* **Export:** `life db export --output backup_2026_12_16.db` uses SQLite's online backup API (`rusqlite::backup`) to create a safe, atomic snapshot of the database even while the app is running.
-* **Import:** `life db import ./backup_2026_12_16.db` verifies schema version compatibility via migrations before replacing or merging records.
+* **Export:** `life db export --output backup_2026_12_17.db` uses SQLite's online backup API (`rusqlite::backup`) to create a safe, atomic snapshot of the database even while the app is running.
+* **Import:** `life db import ./backup_2026_12_17.db` verifies schema version compatibility via migrations before replacing or merging records.

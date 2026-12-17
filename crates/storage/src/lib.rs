@@ -1,5 +1,5 @@
 use chrono::NaiveDate;
-use life_core::{Transaction, TransactionKind};
+use life_core::{Account, AccountKind, BalanceSnapshot};
 use rusqlite::{Connection, params};
 use rust_decimal::Decimal;
 use std::path::Path;
@@ -25,100 +25,108 @@ impl Database {
         let conn = Connection::open(path)?;
         conn.execute_batch(
             "
-            CREATE TABLE IF NOT EXISTS transactions (
+            PRAGMA foreign_keys = ON;
+
+            CREATE TABLE IF NOT EXISTS accounts (
                 id TEXT PRIMARY KEY,
-                date TEXT NOT NULL,
-                amount TEXT NOT NULL,
+                name TEXT NOT NULL,
                 kind TEXT NOT NULL,
-                category TEXT NOT NULL,
-                description TEXT NOT NULL,
-                account TEXT
+                institution TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS balance_snapshots (
+                id TEXT PRIMARY KEY,
+                account_id TEXT NOT NULL,
+                as_of TEXT NOT NULL,
+                balance TEXT NOT NULL,
+                FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+                UNIQUE (account_id, as_of)
             );
             ",
         )?;
         Ok(Self { conn })
     }
 
-    pub fn insert_transaction(&self, tx: &Transaction) -> Result<(), StorageError> {
-        let kind_str = match tx.kind {
-            TransactionKind::Income => "income",
-            TransactionKind::Expense => "expense",
-            TransactionKind::Transfer => "transfer",
+    pub fn insert_account(&self, account: &Account) -> Result<(), StorageError> {
+        let kind_str = match account.kind {
+            AccountKind::Cash => "cash",
+            AccountKind::Investment => "investment",
+            AccountKind::Retirement => "retirement",
         };
 
         self.conn.execute(
             "
-            INSERT INTO transactions (id, date, amount, kind, category, description, account)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            INSERT INTO accounts (id, name, kind, institution)
+            VALUES (?1, ?2, ?3, ?4)
             ",
             params![
-                tx.id.to_string(),
-                tx.date.format("%Y-%m-%d").to_string(),
-                tx.amount.to_string(),
+                account.id.to_string(),
+                account.name,
                 kind_str,
-                tx.category,
-                tx.description,
-                tx.account,
+                account.institution,
             ],
         )?;
         Ok(())
     }
 
-    pub fn list_transactions(&self) -> Result<Vec<Transaction>, StorageError> {
+    pub fn upsert_snapshot(&self, snapshot: &BalanceSnapshot) -> Result<(), StorageError> {
+        self.conn.execute(
+            "
+            INSERT INTO balance_snapshots (id, account_id, as_of, balance)
+            VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT(account_id, as_of) DO UPDATE SET
+                balance = excluded.balance
+            ",
+            params![
+                snapshot.id.to_string(),
+                snapshot.account_id.to_string(),
+                snapshot.as_of.format("%Y-%m-%d").to_string(),
+                snapshot.balance.to_string(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_snapshots_for_account(
+        &self,
+        account_id: Uuid,
+    ) -> Result<Vec<BalanceSnapshot>, StorageError> {
         let mut stmt = self.conn.prepare(
             "
-            SELECT id, date, amount, kind, category, description, account
-            FROM transactions
-            ORDER BY date DESC, rowid DESC
+            SELECT id, account_id, as_of, balance
+            FROM balance_snapshots
+            WHERE account_id = ?1
+            ORDER BY as_of ASC
             ",
         )?;
 
-        let rows = stmt.query_map([], |row| {
+        let rows = stmt.query_map([account_id.to_string()], |row| {
             let id_str: String = row.get(0)?;
-            let date_str: String = row.get(1)?;
-            let amount_str: String = row.get(2)?;
-            let kind_str: String = row.get(3)?;
-            let category: String = row.get(4)?;
-            let description: String = row.get(5)?;
-            let account: Option<String> = row.get(6)?;
-
-            Ok((
-                id_str,
-                date_str,
-                amount_str,
-                kind_str,
-                category,
-                description,
-                account,
-            ))
+            let acc_id_str: String = row.get(1)?;
+            let as_of_str: String = row.get(2)?;
+            let balance_str: String = row.get(3)?;
+            Ok((id_str, acc_id_str, as_of_str, balance_str))
         })?;
 
-        let mut results = Vec::new();
+        let mut snapshots = Vec::new();
         for row in rows {
-            let (id_str, date_str, amount_str, kind_str, category, description, account) = row?;
+            let (id_str, acc_id_str, as_of_str, balance_str) = row?;
             let id = Uuid::parse_str(&id_str).map_err(|e| StorageError::Parse(e.to_string()))?;
-            let date = NaiveDate::parse_from_str(&date_str, "%Y-%m-%d")
+            let parsed_acc_id =
+                Uuid::parse_str(&acc_id_str).map_err(|e| StorageError::Parse(e.to_string()))?;
+            let as_of = NaiveDate::parse_from_str(&as_of_str, "%Y-%m-%d")
                 .map_err(|e| StorageError::Parse(e.to_string()))?;
-            let amount =
-                Decimal::from_str(&amount_str).map_err(|e| StorageError::Parse(e.to_string()))?;
-            let kind = match kind_str.as_str() {
-                "income" => TransactionKind::Income,
-                "expense" => TransactionKind::Expense,
-                "transfer" => TransactionKind::Transfer,
-                other => return Err(StorageError::Parse(format!("unknown kind: {other}"))),
-            };
+            let balance =
+                Decimal::from_str(&balance_str).map_err(|e| StorageError::Parse(e.to_string()))?;
 
-            results.push(Transaction {
+            snapshots.push(BalanceSnapshot {
                 id,
-                date,
-                amount,
-                kind,
-                category,
-                description,
-                account,
+                account_id: parsed_acc_id,
+                as_of,
+                balance,
             });
         }
 
-        Ok(results)
+        Ok(snapshots)
     }
 }

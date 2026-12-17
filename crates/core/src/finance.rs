@@ -5,48 +5,64 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TransactionKind {
-    Income,
-    Expense,
-    Transfer,
+pub enum AccountKind {
+    Cash,
+    Investment,
+    Retirement,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Transaction {
+pub struct Account {
     pub id: Uuid,
-    pub date: NaiveDate,
-    pub amount: Decimal,
-    pub kind: TransactionKind,
-    pub category: String,
-    pub description: String,
-    pub account: Option<String>,
+    pub name: String,
+    pub kind: AccountKind,
+    pub institution: Option<String>,
 }
 
-impl Transaction {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BalanceSnapshot {
+    pub id: Uuid,
+    pub account_id: Uuid,
+    pub as_of: NaiveDate,
+    pub balance: Decimal,
+}
+
+impl Account {
     pub fn new(
-        date: NaiveDate,
-        amount: Decimal,
-        kind: TransactionKind,
-        category: impl Into<String>,
-        description: impl Into<String>,
+        name: impl Into<String>,
+        kind: AccountKind,
+        institution: Option<String>,
     ) -> Result<Self, CoreError> {
-        if amount.is_zero() {
-            return Err(CoreError::InvalidAmount("amount cannot be zero".into()));
+        let name = name.into().trim().to_string();
+        if name.is_empty() {
+            return Err(CoreError::MissingField { field: "name" });
         }
 
-        let category = category.into().trim().to_string();
-        if category.is_empty() {
-            return Err(CoreError::MissingField { field: "category" });
-        }
+        let institution = institution.and_then(|inst| {
+            let trimmed = inst.trim().to_string();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            }
+        });
 
         Ok(Self {
             id: Uuid::new_v4(),
-            date,
-            amount: amount.abs(),
+            name,
             kind,
-            category,
-            description: description.into().trim().to_string(),
-            account: None,
+            institution,
         })
+    }
+}
+
+impl BalanceSnapshot {
+    pub fn new(account_id: Uuid, as_of: NaiveDate, balance: Decimal) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            account_id,
+            as_of,
+            balance,
+        }
     }
 }
