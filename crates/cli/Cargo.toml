@@ -1,0 +1,11 @@
+[package]
+name = "life-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chrono = "0.4"
+life-core = { path = "../core" }
+life-storage = { path = "../storage" }
+rust_decimal = "1"
+rust_decimal_macros = "1"

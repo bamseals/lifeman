@@ -1,0 +1,12 @@
+[package]
+name = "life-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chrono = "0.4"
+life-core = { path = "../core" }
+rusqlite = { version = "0.44", features = ["bundled", "uuid", "chrono"] }
+rust_decimal = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
